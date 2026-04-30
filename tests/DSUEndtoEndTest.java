@@ -26,7 +26,7 @@ import com.android.tradefed.util.CommandStatus;
 import com.android.tradefed.util.FileUtil;
 import com.android.tradefed.util.RunUtil;
 import com.android.tradefed.util.SparseImageUtil;
-import com.android.tradefed.util.ZipUtil2;
+import com.android.tradefed.util.ZipUtil;
 
 import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.junit.After;
@@ -82,12 +82,12 @@ public class DSUEndtoEndTest extends DsuTestBase {
         } else {
             try (ZipFile zip = new ZipFile(imgZip)) {
                 File systemImg = getTempPath("system.img");
-                if (ZipUtil2.extractFileFromZip(zip, "system.img", systemImg)) {
+                if (ZipUtil.extractFileFromZip(zip, "system.img", systemImg)) {
                     return systemImg;
                 }
                 Assert.assertTrue(
                         "No system.img or super.img in img zip.",
-                        ZipUtil2.extractFileFromZip(zip, "super.img", superImg));
+                        ZipUtil.extractFileFromZip(zip, "super.img", superImg));
             }
         }
 
@@ -100,7 +100,7 @@ public class DSUEndtoEndTest extends DsuTestBase {
         File otaTools = buildInfo.getFile("otatools.zip");
         Assert.assertNotNull("No otatools.zip in BuildInfo.", otaTools);
         File otaToolsDir = getTempPath("otatools");
-        ZipUtil2.extractZip(otaTools, otaToolsDir);
+        ZipUtil.extractZip(otaTools, otaToolsDir);
 
         String lpunpackPath = new File(otaToolsDir, LPUNPACK_PATH).getAbsolutePath();
         File outputDir = getTempPath("lpunpack_output");
