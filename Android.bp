@@ -189,7 +189,6 @@ cc_fuzz {
         "fuzzers/GsiServiceFuzzer.cpp",
     ],
     fuzz_config: {
-        triage_assignee: "waghpawan@google.com",
         cc: [
             "elsk@google.com",
             "yochiang@google.com",
