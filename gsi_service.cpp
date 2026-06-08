@@ -20,6 +20,7 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <string>
@@ -107,6 +108,15 @@ void GsiService::Register(const std::string& name) {
     do {                                                              \
         binder::Status status = CheckUid(AccessLevel::SystemOrShell); \
         if (!status.isOk()) return status;                            \
+    } while (0)
+
+#define ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK                            \
+    do {                                                             \
+        if (!android::base::EndsWith(GetActiveDsuSlot(), ".lock")) { \
+            ENFORCE_SYSTEM_OR_SHELL;                                 \
+        } else {                                                     \
+            ENFORCE_SYSTEM;                                          \
+        }                                                            \
     } while (0)
 
 int GsiService::SaveInstallation(const std::string& installation) {
@@ -314,7 +324,11 @@ binder::Status GsiService::setGsiAshmem(const ::android::os::ParcelFileDescripto
 
 binder::Status GsiService::enableGsiAsync(bool one_shot, const std::string& dsuSlot,
                                           const sp<IGsiServiceCallback>& resultCallback) {
-    ENFORCE_SYSTEM_OR_SHELL;
+    if (android::base::EndsWith(dsuSlot, ".lock")) {
+        ENFORCE_SYSTEM;
+    } else {
+        ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    }
     std::lock_guard<std::mutex> guard(lock_);
 
     const auto result = EnableGsi(one_shot, dsuSlot);
@@ -323,7 +337,11 @@ binder::Status GsiService::enableGsiAsync(bool one_shot, const std::string& dsuS
 }
 
 binder::Status GsiService::enableGsi(bool one_shot, const std::string& dsuSlot, int* _aidl_return) {
-    ENFORCE_SYSTEM_OR_SHELL;
+    if (android::base::EndsWith(dsuSlot, ".lock")) {
+        ENFORCE_SYSTEM;
+    } else {
+        ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    }
     std::lock_guard<std::mutex> guard(lock_);
 
     *_aidl_return = EnableGsi(one_shot, dsuSlot);
@@ -998,6 +1016,12 @@ bool GsiService::RemoveGsiFiles(const std::string& install_dir) {
 }
 
 int GsiService::EnableGsi(bool one_shot, const std::string& dsu_slot) {
+    auto installed_slots = GetInstalledDsuSlots();
+    if (std::find(installed_slots.begin(), installed_slots.end(), dsu_slot) ==
+        installed_slots.end()) {
+        LOG(ERROR) << "DSU slot " << dsu_slot << " is not installed";
+        return IGsiService::INSTALL_ERROR_GENERIC;
+    }
     if (!android::gsi::IsGsiInstalled()) {
         LOG(ERROR) << "no gsi installed - cannot enable";
         return IGsiService::INSTALL_ERROR_GENERIC;
