@@ -363,7 +363,8 @@ binder::Status GsiService::enableGsi(bool one_shot, const std::string& dsuSlot, 
 
 binder::Status GsiService::isGsiEnabled(bool* _aidl_return) {
     ENFORCE_SYSTEM_OR_SHELL;
-    std::lock_guard<std::mutex> guard(lock_);
+    // Note: No lock_guard is needed here because GetInstallStatus() only accesses
+    // global/static filesystem status and does not touch any GsiService member fields.
     std::string boot_key;
     if (!GetInstallStatus(&boot_key)) {
         *_aidl_return = false;
@@ -410,7 +411,8 @@ binder::Status GsiService::disableGsi(bool* _aidl_return) {
 
 binder::Status GsiService::isGsiRunning(bool* _aidl_return) {
     ENFORCE_SYSTEM_OR_SHELL;
-    std::lock_guard<std::mutex> guard(lock_);
+    // Note: No lock_guard is needed here because IsGsiRunning() only accesses
+    // global/static filesystem status and does not touch any GsiService member fields.
 
     *_aidl_return = IsGsiRunning();
     return binder::Status::ok();
@@ -418,7 +420,8 @@ binder::Status GsiService::isGsiRunning(bool* _aidl_return) {
 
 binder::Status GsiService::isGsiInstalled(bool* _aidl_return) {
     ENFORCE_SYSTEM_OR_SHELL;
-    std::lock_guard<std::mutex> guard(lock_);
+    // Note: No lock_guard is needed here because IsGsiInstalled() only accesses
+    // global/static filesystem status and does not touch any GsiService member fields.
 
     *_aidl_return = IsGsiInstalled();
     return binder::Status::ok();
@@ -462,7 +465,8 @@ binder::Status GsiService::getActiveDsuSlot(std::string* _aidl_return) {
 
 binder::Status GsiService::getInstalledDsuSlots(std::vector<std::string>* _aidl_return) {
     ENFORCE_SYSTEM;
-    std::lock_guard<std::mutex> guard(lock_);
+    // Note: No lock_guard is needed here because GetInstalledDsuSlots() only accesses
+    // global/static filesystem status and does not touch any GsiService member fields.
     *_aidl_return = GetInstalledDsuSlots();
     return binder::Status::ok();
 }
