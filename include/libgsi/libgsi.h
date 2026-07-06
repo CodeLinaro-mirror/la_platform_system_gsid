@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <cctype>
 #include <string>
 
 #include <android-base/file.h>
@@ -61,16 +62,46 @@ static inline std::string DsuMetadataKeyDirFile(const std::string& dsu_slot) {
     return DSU_METADATA_PREFIX + dsu_slot + "/metadata_encryption_dir";
 }
 
+static inline bool IsValidSlotName(const std::string& name) {
+    if (name.empty() || name == "." || name == "..") {
+        return false;
+    }
+    for (char c : name) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) &&
+            c != '_' && c != '-' && c != '.') {
+            return false;
+        }
+    }
+    static const char* kReservedSlotNames[] = {
+        "booted", "active", "lp_names", "install_status",
+        "one_shot_boot", "avb", "avb_enforce",
+    };
+    for (const char* reserved : kReservedSlotNames) {
+        if (name == reserved) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static inline std::string DefaultDsuMetadataKeyDir(const std::string& dsu_slot) {
     return kDsuMetadataKeyDirPrefix + dsu_slot;
 }
 
 static inline std::string GetDsuMetadataKeyDir(const std::string& dsu_slot) {
+    if (!IsValidSlotName(dsu_slot)) {
+        return "";
+    }
     auto key_dir_file = DsuMetadataKeyDirFile(dsu_slot);
     std::string key_dir;
-    if (android::base::ReadFileToString(key_dir_file, &key_dir) &&
-        android::base::StartsWith(key_dir, kDsuMetadataKeyDirPrefix)) {
-        return key_dir;
+    if (android::base::ReadFileToString(key_dir_file, &key_dir)) {
+        key_dir = android::base::Trim(key_dir);
+        if (android::base::StartsWith(key_dir, kDsuMetadataKeyDirPrefix) &&
+            key_dir.find('\0') == std::string::npos &&
+            key_dir.find("/../") == std::string::npos &&
+            !android::base::EndsWith(key_dir, "/..")) {
+            return key_dir;
+        }
     }
     return DefaultDsuMetadataKeyDir(dsu_slot);
 }
@@ -98,9 +129,6 @@ static constexpr int kMaxBootAttempts = 1;
 static inline bool GetActiveDsu(std::string* active_dsu) {
     return android::base::ReadFileToString(kDsuActiveFile, active_dsu);
 }
-
-// Returns true if the slot name is valid.
-bool IsValidSlotName(const std::string& name);
 
 // Returns true if the currently running system image is a GSI (both dynamic and flashed).
 bool IsGsiImage();

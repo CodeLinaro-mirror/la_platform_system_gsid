@@ -95,5 +95,71 @@ TEST(LibGsiTest, IsGsiRunning) {
     }
 }
 
+TEST(LibGsiTest, GetDsuMetadataKeyDir) {
+    std::string slot = "test_slot";
+    std::string default_dir = DefaultDsuMetadataKeyDir(slot);
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), default_dir);
+
+    // Test that valid slot name with dots is accepted
+    EXPECT_EQ(GetDsuMetadataKeyDir("slot..weird"), DefaultDsuMetadataKeyDir("slot..weird"));
+
+    // Test that path traversal and Null Byte injection are rejected
+    EXPECT_EQ(GetDsuMetadataKeyDir(std::string("slot/..\0", 8)), "");
+    EXPECT_EQ(GetDsuMetadataKeyDir(std::string("slot/../\0", 9)), "");
+
+    // Test with metadata_encryption_dir file
+    if (access(DSU_METADATA_PREFIX, W_OK) != 0) {
+        GTEST_SKIP() << "Skipping file tests that require write access to " << DSU_METADATA_PREFIX;
+    }
+
+    std::string dir_file = DsuMetadataKeyDirFile(slot);
+    std::string parent_dir = android::base::Dirname(dir_file);
+    struct stat st;
+    bool parent_existed = (stat(parent_dir.c_str(), &st) == 0);
+    if (!parent_existed) {
+        ASSERT_EQ(mkdir(parent_dir.c_str(), 0755), 0);
+    }
+    struct ScopedCleanup {
+        std::string file;
+        std::string dir;
+        bool dir_existed;
+        ~ScopedCleanup() {
+            unlink(file.c_str());
+            if (!dir_existed) {
+                rmdir(dir.c_str());
+            }
+        }
+    } cleanup{dir_file, parent_dir, parent_existed};
+
+    std::string valid_dir = "/metadata/vold/metadata_encryption/dsu/test_dir";
+    ASSERT_TRUE(android::base::WriteStringToFile(valid_dir, dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), valid_dir);
+
+    // Test that trailing newline or whitespace is trimmed
+    ASSERT_TRUE(android::base::WriteStringToFile(valid_dir + "\n", dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), valid_dir);
+
+    // Path traversal attempt should be rejected and fall back to default
+    std::string traversal_dir = "/metadata/vold/metadata_encryption/dsu/../../key";
+    ASSERT_TRUE(android::base::WriteStringToFile(traversal_dir, dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), default_dir);
+
+    // Null Byte injection in path should be rejected
+    std::string null_traversal_dir = std::string(
+            "/metadata/vold/metadata_encryption/dsu/slot/..\0/key", 51);
+    ASSERT_TRUE(android::base::WriteStringToFile(null_traversal_dir, dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), default_dir);
+
+    // Path ending with "/.." should be rejected and fall back to default
+    std::string trailing_dotdot_dir = "/metadata/vold/metadata_encryption/dsu/..";
+    ASSERT_TRUE(android::base::WriteStringToFile(trailing_dotdot_dir, dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), default_dir);
+
+    // Path not starting with kDsuMetadataKeyDirPrefix should be rejected and fall back to default
+    std::string invalid_prefix_dir = "/data/local/tmp/test_dir";
+    ASSERT_TRUE(android::base::WriteStringToFile(invalid_prefix_dir, dir_file));
+    EXPECT_EQ(GetDsuMetadataKeyDir(slot), default_dir);
+}
+
 } // namespace gsi
 } // namespace android
