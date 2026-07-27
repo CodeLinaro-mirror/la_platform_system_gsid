@@ -908,8 +908,9 @@ int GsiService::ValidateInstallParams(std::string& install_dir) {
     // If no install path was specified, use the default path. We also allow
     // specifying the top-level folder, and then we choose the correct location
     // underneath.
-    if (install_dir.empty() || install_dir == "/data/gsi") {
-        install_dir = kDefaultDsuImageFolder;
+    if (install_dir.empty() || install_dir == "/data/gsi" ||
+        install_dir == kDefaultDsuImageFolder) {
+        install_dir = kDefaultDsuImageFolder + "dsu"s;
     }
 
     if (access(install_dir.c_str(), F_OK) != 0 && (errno == ENOENT)) {
