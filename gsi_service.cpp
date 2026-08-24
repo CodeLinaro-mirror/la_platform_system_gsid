@@ -193,8 +193,8 @@ binder::Status GsiService::closeInstall(int* _aidl_return) {
     RestoreconMetadataFiles();
 
     // DisableGsi() creates the DSU install status file and mark it as "disabled".
-    if (!DisableGsi()) {
-        PLOG(ERROR) << "cannot write DSU status file: " << kDsuInstallStatusFile;
+    if (auto res = DisableGsi(); !res.ok()) {
+        LOG(ERROR) << "Failed to create DSU status file: " << res.error();
         *_aidl_return = IGsiService::INSTALL_ERROR_GENERIC;
         return binder::Status::ok();
     }
@@ -365,12 +365,8 @@ binder::Status GsiService::isGsiEnabled(bool* _aidl_return) {
     ENFORCE_SYSTEM_OR_SHELL;
     // Note: No lock_guard is needed here because GetInstallStatus() only accesses
     // global/static filesystem status and does not touch any GsiService member fields.
-    std::string boot_key;
-    if (!GetInstallStatus(&boot_key)) {
-        *_aidl_return = false;
-    } else {
-        *_aidl_return = (boot_key != kInstallStatusDisabled);
-    }
+    auto boot_key = GetInstallStatus();
+    *_aidl_return = boot_key.ok() && *boot_key != kInstallStatusDisabled;
     return binder::Status::ok();
 }
 
@@ -393,7 +389,7 @@ binder::Status GsiService::removeGsi(bool* _aidl_return) {
     std::string install_dir = GetActiveInstalledImageDir();
     if (IsGsiRunning()) {
         // Can't remove gsi files while running.
-        *_aidl_return = UninstallGsi();
+        *_aidl_return = UninstallGsi().ok();
     } else {
         installer_ = {};
         *_aidl_return = RemoveGsiFiles(install_dir);
@@ -573,8 +569,8 @@ binder::Status GsiService::suggestScratchSize(int64_t* _aidl_return) {
 }
 
 bool GsiService::ResetBootAttemptCounter() {
-    if (!android::base::WriteStringToFile("0", kDsuInstallStatusFile)) {
-        PLOG(ERROR) << "write " << kDsuInstallStatusFile;
+    if (auto res = SetInstallStatus("0"); !res.ok()) {
+        LOG(ERROR) << "Failed to reset boot attempt counter: " << res.error();
         return false;
     }
     SetProperty(kGsiInstalledProp, "1");
@@ -1033,6 +1029,7 @@ bool GsiService::RemoveGsiFiles(const std::string& install_dir) {
             ok = false;
         }
     }
+
     if (auto vold = GetVoldService()) {
         auto status = vold->destroyDsuMetadataKey(dsu_slot);
         if (status.isOk()) {
@@ -1075,8 +1072,8 @@ int GsiService::EnableGsi(bool one_shot, const std::string& dsu_slot) {
         return IGsiService::INSTALL_ERROR_GENERIC;
     }
 
-    if (!DisableGsi()) {
-        PLOG(ERROR) << "cannot write DSU status file";
+    if (auto res = DisableGsi(); !res.ok()) {
+        LOG(ERROR) << "Failed to disable DSU: " << res.error();
         return IGsiService::INSTALL_ERROR_GENERIC;
     }
     if (!SetBootMode(one_shot)) {
@@ -1103,8 +1100,9 @@ bool GsiService::DisableGsiInstall() {
         LOG(ERROR) << "cannot disable gsi during GSI installation";
         return false;
     }
-    if (!DisableGsi()) {
-        PLOG(ERROR) << "could not write gsi status";
+
+    if (auto res = DisableGsi(); !res.ok()) {
+        LOG(ERROR) << "Failed to disable GSI: " << res.error();
         return false;
     }
     return true;
@@ -1115,9 +1113,10 @@ std::string GsiService::GetCompleteIndication(const std::string& dsu_slot) {
 }
 
 bool GsiService::IsInstallationComplete(const std::string& dsu_slot) {
-    if (access(kDsuInstallStatusFile, F_OK) != 0) {
+    if (!IsGsiInstalled()) {
         return false;
     }
+
     std::string file = GetCompleteIndication(dsu_slot);
     std::string content;
     if (!ReadFileToString(file, &content)) {
@@ -1167,15 +1166,15 @@ void GsiService::RunStartupTasks() {
         PLOG(INFO) << "no DSU";
         return;
     }
-    std::string boot_key;
-    if (!GetInstallStatus(&boot_key)) {
-        PLOG(ERROR) << "read " << kDsuInstallStatusFile;
+    auto boot_key = GetInstallStatus();
+    if (!boot_key.ok()) {
+        LOG(ERROR) << "Error reading install status: " << boot_key.error();
         return;
     }
 
     if (!IsGsiRunning()) {
         // Check if a wipe was requested from fastboot or adb-in-gsi.
-        if (boot_key == kInstallStatusWipe) {
+        if (*boot_key == kInstallStatusWipe) {
             RemoveGsiFiles(GetInstalledImageDir());
         }
     } else {
@@ -1183,10 +1182,10 @@ void GsiService::RunStartupTasks() {
         // install_status file, which will cause GetBootAttempts to return
         // false. Thus, we won't write "ok" here.
         int ignore;
-        if (GetBootAttempts(boot_key, &ignore)) {
+        if (GetBootAttempts(*boot_key, &ignore)) {
             // Mark the GSI as having successfully booted.
-            if (!android::base::WriteStringToFile(kInstallStatusOk, kDsuInstallStatusFile)) {
-                PLOG(ERROR) << "write " << kDsuInstallStatusFile;
+            if (auto res = SetInstallStatus(kInstallStatusOk); !res.ok()) {
+                LOG(ERROR) << "Failed to set install status: " << res.error();
             }
         }
     }

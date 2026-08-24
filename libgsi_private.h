@@ -18,10 +18,13 @@
 
 #include <string>
 
+#include <android-base/result.h>
+
 namespace android {
 namespace gsi {
 
-bool GetInstallStatus(std::string* status);
+android::base::Result<std::string> GetInstallStatus();
+android::base::Result<void> SetInstallStatus(const std::string& status);
 bool GetBootAttempts(const std::string& boot_key, int* attempts);
 
 static constexpr char kInstallStatusOk[] = "ok";

@@ -34,7 +34,11 @@ namespace android {
 namespace gsi {
 
 using namespace std::literals;
+
+using android::base::ErrnoError;
 using android::base::ReadFileToString;
+using android::base::RemoveFileIfExists;
+using android::base::Result;
 using android::base::Split;
 using android::base::unique_fd;
 
@@ -51,7 +55,7 @@ bool IsGsiRunning() {
 }
 
 bool IsGsiInstalled() {
-    return !access(kDsuInstallStatusFile, F_OK);
+    return GetInstallStatus().ok();
 }
 
 static bool WriteAndSyncFile(const std::string& data, const std::string& file) {
@@ -80,15 +84,15 @@ bool CanBootIntoGsi(std::string* error) {
         return false;
     }
 
-    std::string boot_key;
-    if (!GetInstallStatus(&boot_key)) {
-        *error = "error ("s + strerror(errno) + ")";
+    auto boot_key = GetInstallStatus();
+    if (!boot_key.ok()) {
+        *error = "error ("s + boot_key.error().message() + ")";
         return false;
     }
 
     // Give up if we've failed to boot kMaxBootAttempts times.
     int attempts;
-    if (GetBootAttempts(boot_key, &attempts)) {
+    if (GetBootAttempts(*boot_key, &attempts)) {
         if (attempts + 1 > kMaxBootAttempts) {
             *error = "exceeded max boot attempts";
             return false;
@@ -104,34 +108,45 @@ bool CanBootIntoGsi(std::string* error) {
         } else {
             new_key = std::to_string(attempts + 1);
         }
-        if (!WriteAndSyncFile(new_key, kDsuInstallStatusFile)) {
-            *error = "error ("s + strerror(errno) + ")";
+        if (auto res = SetInstallStatus(new_key); !res.ok()) {
+            *error = "error ("s + res.error().message() + ")";
             return false;
         }
         return true;
     }
 
-    if (boot_key != kInstallStatusOk) {
+    if (*boot_key != kInstallStatusOk) {
         *error = "not enabled";
         return false;
     }
     return true;
 }
 
-bool UninstallGsi() {
-    return android::base::WriteStringToFile(kInstallStatusWipe, kDsuInstallStatusFile);
+Result<void> UninstallGsi() {
+    return SetInstallStatus(kInstallStatusWipe);
 }
 
-bool DisableGsi() {
-    return android::base::WriteStringToFile(kInstallStatusDisabled, kDsuInstallStatusFile);
+Result<void> DisableGsi() {
+    return SetInstallStatus(kInstallStatusDisabled);
 }
 
 bool MarkSystemAsGsi() {
     return android::base::WriteStringToFile("1", kGsiBootedIndicatorFile);
 }
 
-bool GetInstallStatus(std::string* status) {
-    return android::base::ReadFileToString(kDsuInstallStatusFile, status);
+Result<std::string> GetInstallStatus() {
+    std::string status;
+    if (!android::base::ReadFileToString(kDsuInstallStatusFile, &status)) {
+        return ErrnoError();
+    }
+    return status;
+}
+
+Result<void> SetInstallStatus(const std::string& status) {
+    if (!WriteAndSyncFile(status, kDsuInstallStatusFile)) {
+        return ErrnoError();
+    }
+    return {};
 }
 
 bool GetBootAttempts(const std::string& boot_key, int* attempts) {
