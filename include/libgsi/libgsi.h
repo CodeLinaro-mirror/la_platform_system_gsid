@@ -20,7 +20,6 @@
 #include <string>
 
 #include <android-base/file.h>
-#include <android-base/result.h>
 #include <android-base/strings.h>
 
 namespace android {
@@ -140,11 +139,12 @@ bool IsGsiRunning();
 // Return true if a GSI is installed (but not necessarily running).
 bool IsGsiInstalled();
 
-// Set the GSI as no longer bootable. This effectively removes the GSI.
-android::base::Result<void> UninstallGsi();
+// Set the GSI as no longer bootable. This effectively removes the GSI. If no
+// GSI was bootable, false is returned.
+bool UninstallGsi();
 
 // Set the GSI as no longer bootable, without removing its installed files.
-android::base::Result<void> DisableGsi();
+bool DisableGsi();
 
 // Returns true if init should attempt to boot into a live GSI image, false
 // otherwise. If false, an error message is set.
@@ -175,14 +175,15 @@ constexpr bool IsGsiInstalled() {
     return false;
 }
 
-// Set the GSI as no longer bootable. This effectively removes the GSI.
-inline android::base::Result<void> UninstallGsi() {
-    return android::base::Error() << "disabled in microdroid";
+// Set the GSI as no longer bootable. This effectively removes the GSI. If no
+// GSI was bootable, false is returned.
+constexpr bool UninstallGsi() {
+    return false;
 }
 
 // Set the GSI as no longer bootable, without removing its installed files.
-inline android::base::Result<void> DisableGsi() {
-    return android::base::Error() << "disabled in microdroid";
+constexpr bool DisableGsi() {
+    return false;
 }
 
 // Returns true if init should attempt to boot into a live GSI image, false
