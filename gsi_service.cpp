@@ -20,6 +20,7 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <string>
@@ -146,13 +147,15 @@ binder::Status GsiService::openInstall(const std::string& install_dir, int* _aid
         *_aidl_return = IGsiService::INSTALL_ERROR_GENERIC;
         return binder::Status::ok();
     }
-    install_dir_ = install_dir;
-    if (int status = ValidateInstallParams(install_dir_)) {
+    // ValidateInstallParams modifies its argument (trailing /), so we need a non-const copy.
+    std::string working_install_dir = install_dir;
+    if (int status = ValidateInstallParams(working_install_dir)) {
         *_aidl_return = status;
         return binder::Status::ok();
     }
     std::string message;
-    auto dsu_slot = GetDsuSlot(install_dir_);
+    auto dsu_slot = GetDsuSlot(working_install_dir);
+    install_dir_ = std::move(working_install_dir);
     if (!RemoveFileIfExists(GetCompleteIndication(dsu_slot), &message)) {
         LOG(ERROR) << message;
     }
@@ -164,6 +167,12 @@ binder::Status GsiService::openInstall(const std::string& install_dir, int* _aid
 binder::Status GsiService::closeInstall(int* _aidl_return) {
     ENFORCE_SYSTEM;
     std::lock_guard<std::mutex> guard(lock_);
+
+    if (installer_ == nullptr) {
+        LOG(ERROR) << "no active installation to close";
+        *_aidl_return = IGsiService::INSTALL_ERROR_GENERIC;
+        return binder::Status::ok();
+    }
 
     installer_ = {};
 
@@ -202,6 +211,11 @@ binder::Status GsiService::createPartition(const ::std::string& name, int64_t si
 
     if (install_dir_.empty()) {
         PLOG(ERROR) << "open is required for createPartition";
+        *_aidl_return = INSTALL_ERROR_GENERIC;
+        return binder::Status::ok();
+    }
+    if (!IsValidSlotName(name)) {
+        LOG(ERROR) << "Invalid partition name: " << name;
         *_aidl_return = INSTALL_ERROR_GENERIC;
         return binder::Status::ok();
     }
@@ -323,7 +337,11 @@ binder::Status GsiService::setGsiAshmem(const ::android::os::ParcelFileDescripto
 
 binder::Status GsiService::enableGsiAsync(bool one_shot, const std::string& dsuSlot,
                                           const sp<IGsiServiceCallback>& resultCallback) {
-    ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    if (android::base::EndsWith(dsuSlot, ".lock")) {
+        ENFORCE_SYSTEM;
+    } else {
+        ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    }
     std::lock_guard<std::mutex> guard(lock_);
 
     const auto result = EnableGsi(one_shot, dsuSlot);
@@ -332,7 +350,11 @@ binder::Status GsiService::enableGsiAsync(bool one_shot, const std::string& dsuS
 }
 
 binder::Status GsiService::enableGsi(bool one_shot, const std::string& dsuSlot, int* _aidl_return) {
-    ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    if (android::base::EndsWith(dsuSlot, ".lock")) {
+        ENFORCE_SYSTEM;
+    } else {
+        ENFORCE_SYSTEM_OR_SHELL_IF_UNLOCK;
+    }
     std::lock_guard<std::mutex> guard(lock_);
 
     *_aidl_return = EnableGsi(one_shot, dsuSlot);
@@ -922,8 +944,22 @@ int GsiService::ValidateInstallParams(std::string& install_dir) {
             LOG(ERROR) << "cannot install GSIs to external media if verity uses check_at_most_once";
             return INSTALL_ERROR_GENERIC;
         }
-    } else if (!android::base::StartsWith(install_dir, kDefaultDsuImageFolder)) {
+    } else if (android::base::StartsWith(install_dir, kDefaultDsuImageFolder)) {
+        std::string rel_path = install_dir.substr(strlen(kDefaultDsuImageFolder));
+        if (android::base::EndsWith(rel_path, "/")) {
+            rel_path.pop_back();
+        }
+        if (!IsValidSlotName(rel_path)) {
+            LOG(ERROR) << "cannot install DSU to invalid slot path: " << install_dir;
+            return INSTALL_ERROR_GENERIC;
+        }
+    } else {
         LOG(ERROR) << "cannot install DSU to " << install_dir;
+        return INSTALL_ERROR_GENERIC;
+    }
+    auto dsu_slot = GetDsuSlot(install_dir);
+    if (!IsValidSlotName(dsu_slot)) {
+        LOG(ERROR) << "Invalid DSU slot name: " << dsu_slot;
         return INSTALL_ERROR_GENERIC;
     }
     return INSTALL_OK;
@@ -1015,6 +1051,16 @@ bool GsiService::RemoveGsiFiles(const std::string& install_dir) {
 }
 
 int GsiService::EnableGsi(bool one_shot, const std::string& dsu_slot) {
+    if (!IsValidSlotName(dsu_slot)) {
+        LOG(ERROR) << "Invalid DSU slot name: " << dsu_slot;
+        return IGsiService::INSTALL_ERROR_GENERIC;
+    }
+    auto installed_slots = GetInstalledDsuSlots();
+    if (std::find(installed_slots.begin(), installed_slots.end(), dsu_slot) ==
+        installed_slots.end()) {
+        LOG(ERROR) << "DSU slot " << dsu_slot << " is not installed";
+        return IGsiService::INSTALL_ERROR_GENERIC;
+    }
     if (!android::gsi::IsGsiInstalled()) {
         LOG(ERROR) << "no gsi installed - cannot enable";
         return IGsiService::INSTALL_ERROR_GENERIC;
